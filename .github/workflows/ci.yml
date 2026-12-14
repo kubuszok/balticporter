@@ -26,6 +26,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Maven Central rate-limits CI runners: resolve from Google's mirror first, repo1 as fallback.
+      - uses: kubuszok/github-actions/maven-central-mirror@main
       - name: Check required tools
         run: |
           set -euo pipefail
@@ -55,6 +57,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Maven Central rate-limits CI runners: resolve from Google's mirror first, repo1 as fallback.
+      - uses: kubuszok/github-actions/maven-central-mirror@main
       - uses: actions/setup-java@v6
         with:
           distribution: ${{ env.JAVA_DISTRIBUTION }}
@@ -90,6 +94,8 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Maven Central rate-limits CI runners: resolve from Google's mirror first, repo1 as fallback.
+      - uses: kubuszok/github-actions/maven-central-mirror@main
       - uses: actions/setup-java@v6
         with:
           distribution: ${{ env.JAVA_DISTRIBUTION }}
