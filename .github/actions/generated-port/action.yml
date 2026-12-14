@@ -75,7 +75,7 @@ runs:
 
     - name: Restore the generated port
       id: restore
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@v6
       with:
         path: ${{ inputs.path }}
         key: ${{ steps.key.outputs.key }}
@@ -106,7 +106,7 @@ runs:
 
     - name: Save the generated port
       if: inputs.mode == 'generate' && steps.restore.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@v6
       with:
         path: ${{ inputs.path }}
         key: ${{ steps.key.outputs.key }}

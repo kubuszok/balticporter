@@ -49,7 +49,7 @@ jobs:
           chmod +x "$dir/sbt"
           echo "$dir" >> "$GITHUB_PATH"
       # the frontend-ts jar carries the TypeScript exporter bundle, built with npm at packaging time
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
       - name: Publish all projects
