@@ -475,13 +475,20 @@ final private[spoon] class Builder(
 
   /** Mint ids for all formals FIRST (so bounds can self-reference — F-bounds), then translate each bound with the frame in scope. Returns the frame and the TypeDefs.
     */
-  private[spoon] def mintTypeParams(declKey: String, owner: SymId, tps: List[CtTypeParameter]): (Map[String, SymId], List[Tree.TypeDef]) =
+  private[spoon] def mintTypeParams(
+    declKey:         String,
+    owner:           SymId,
+    tps:             List[CtTypeParameter],
+    keepObjectBound: Boolean = false
+  ): (Map[String, SymId], List[Tree.TypeDef]) =
     val frame = tps.map(tp => tp.getSimpleName -> minter.resolve(declKey + "$$" + tp.getSimpleName)).toMap
     tpScopes.prepend(frame); tpIsExec.prepend(false) // a bound resolves in its own declarer's scope
     tpDecls.prepend(declFrame(tps))
     val defs = tps.map { tp =>
       val id     = frame(tp.getSimpleName)
-      val bounds = boundsOf(tp)
+      val bounds = boundsOf(tp) match
+        case TypeBounds(lo, NoType) if keepObjectBound => TypeBounds(lo, objectT)
+        case b                                         => b
       minter.set(id, Symbol(id, tp.getSimpleName, declKey + "$$" + tp.getSimpleName, Flags(isParam = true), owner, bounds))
       Tree.TypeDef(id, tt(bounds, tp), originOf(tp))
     }
@@ -493,8 +500,6 @@ final private[spoon] class Builder(
   private[spoon] def declFrame(tps: List[CtTypeParameter]): Map[String, CtTypeParameter] =
     tps.map(tp => tp.getSimpleName -> tp).toMap
 
-  // Java's type parameters are always reference types (`<T>` means `<T extends Object>`);
-  // scala's `[T]` means `T <: Any`, strictly weaker — restoring the bound is a java fact.
   /** parent formal NAME -> the argument this class supplies, walking supertypes breadth-first (so a grandparent's names are covered too).
     */
   private[spoon] def ancestorsOf(t: CtType[?]): Set[String] =
@@ -589,10 +594,13 @@ final private[spoon] class Builder(
         d = d.getDeclaringType; fuel -= 1
       hit
 
+  /** A type parameter's bounds. Java's implicit (or written) `extends Object` becomes NO bound: it admits every reference type, and scala's `T <: Object` would refuse a value type a scala caller
+    * passes (`Graph[Int]`); erasure is `Object` either way except for `Array[T]`, which the body coercions answer.
+    */
   private[spoon] def boundsOf(tp: CtTypeParameter): TypeBounds =
     Option(tp.getSuperclass).filter(_.getQualifiedName != "java.lang.Object").map(fbound) match
       case Some(hi) => TypeBounds(NoType, hi)
-      case None     => TypeBounds(NoType, objectT)
+      case None     => TypeBounds(NoType, NoType)
 
   /** Reconstruct a raw generic type's args from IN-SCOPE type parameters of the same NAME (wildcards for the rest) — preserves self-reference/enclosing instantiation that a plain wildcard fill
     * erases. `None` for arity-0. Every slot is LICENSED first ([[licensedFills]]), since java stops checking at a raw use and scala does not.
@@ -1538,6 +1546,14 @@ final private[spoon] class Builder(
     !m.isStatic &&
       (universalMember(m) || inheritedFromSource(m))
 
+  /** Does this method override a member a CLASS FILE declares? Its own type parameters then keep java's `Object` bound: scala reads the class file's `<T> T[] m(T[])` at `T <: Object`, and an
+    * unbounded override erases `Array[T]` differently ("a different signature than the overridden declaration").
+    */
+  private[spoon] def overridesClassFileMember(m: CtExecutable[?]): Boolean = m match
+    case cm: CtMethod[?] if !cm.isStatic && !cm.getFormalCtTypeParameters.isEmpty =>
+      cm.getTopDefinitions.asScala.exists(t => (t ne cm) && Option(t.getDeclaringType).exists(_.isShadow))
+    case _ => false
+
   /** Does this redeclare one of `java.lang.Object`'s members? Matched on the full SIGNATURE, not name and arity: `equals(VertexAttribute)` is an OVERLOAD that overrides nothing, and marking it
     * `override` is an error scala reports and java has no opinion on.
     */
@@ -1707,7 +1723,7 @@ final private[spoon] class Builder(
     // minus [[unwritableResultVars]] — erased to their own bound, no `[B <: …]` clause emitted
     val erasedTps       = unwritableResultVars(m)
     val mtps            = allTps.filterNot(tp => erasedTps.exists(_.getSimpleName == tp.getSimpleName))
-    val (frame, tpDefs) = mintTypeParams(mkey, id, mtps)
+    val (frame, tpDefs) = mintTypeParams(mkey, id, mtps, keepObjectBound = overridesClassFileMember(m))
     val savedOverriding = inOverridingMember
     inOverridingMember = overrides
     tpScopes.prepend(frame); tpIsExec.prepend(true); tpDecls.prepend(declFrame(mtps))

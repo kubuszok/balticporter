@@ -58,7 +58,7 @@ class MethodBodyTransformSpec extends munit.FunSuite:
     // ...and the generic signature is exactly what the mechanical translation produced. This is the
     // property that distinguishes this seam from `dropMethods` + inject: every call site still
     // resolves, and `RewriteTrace`'s signature check stays meaningful.
-    assert(clue(out).contains("def make[T <: java.lang.Object](`type`: java.lang.Class[T]): T"))
+    assert(clue(out).contains("def make[T](`type`: java.lang.Class[T]): T"))
     // the rest of the class is untouched
     assert(clue(out).contains("def plain()"))
     assertEquals(phase.substituted, List("demo.Box#make(Class)"))

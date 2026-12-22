@@ -117,5 +117,5 @@ class TypeClassParamsEndToEndSpec extends munit.FunSuite:
     val found = phase.policyReport.findings
     assert(found.exists(f => f.key == s"$pkg.Pools#fresh" && f.detail.contains("passes a `Class` VALUE")), found.mkString("\n"))
     assertEquals(found.size, 1, found.mkString("\n"))
-    assert(emitted.contains("def fresh[T <: java.lang.Object](`type`: java.lang.Class[T]): T"), emitted)
+    assert(emitted.contains("def fresh[T](`type`: java.lang.Class[T]): T"), emitted)
   }

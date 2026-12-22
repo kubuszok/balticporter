@@ -267,6 +267,15 @@ KIND; this is one about a MEMBER — a `Lowered` kind can translate three fabric
 
 ## More rules (one line each)
 
+- A java type parameter at its implicit (or written) `extends Object` bound is emitted UNBOUNDED,
+  `[T]`: `T <: Object` refuses the value type a scala caller passes (`Graph[Int]`, what the
+  reference ports write). The reference bound's bodies are cast where they meet `AnyRef`/`Object`
+  (`eq`/`ne`, `synchronized`, `wait`/`notify`, an `Object` slot receiving a method-own-variable or
+  captured call result, which Spoon types `Object`); `null` at a `T` slot was already
+  `null.asInstanceOf[T]`. The one bound kept: an override of a CLASS FILE's generic method
+  (`toArray[T <: Object]`), whose `Array[T]` scala erases differently without it ("a different
+  signature than the overridden declaration"). Catalog `JS-G50`. Kind (a).
+
 - Scala 3 forbids a subclass field, even a `private` one, of the same name as ANY non-private
   parent field, `private[pkg]` from another package included ("cannot override variable"); java
   hides it. Probed on 3.8.2. So narrowing a parent's access never frees the name; only a rename

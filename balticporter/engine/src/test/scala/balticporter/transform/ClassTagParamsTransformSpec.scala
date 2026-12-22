@@ -33,7 +33,7 @@ class ClassTagParamsTransformSpec extends munit.FunSuite:
     val out          = new TirEmitter(after, notes = log).emit
     val pm           = out.linesIterator.dropWhile(!_.contains("class PM")).takeWhile(!_.contains("class User")).mkString("\n")
     assert(
-      clue(pm).contains("def add[T <: java.lang.Object](s: java.util.function.Supplier[T])(using scala.reflect.ClassTag[T]): scala.Unit")
+      clue(pm).contains("def add[T](s: java.util.function.Supplier[T])(using scala.reflect.ClassTag[T]): scala.Unit")
     )
     assert(
       pm.contains(
@@ -41,7 +41,7 @@ class ClassTagParamsTransformSpec extends munit.FunSuite:
       )
     )
     // `get` is called with a Class VALUE: refused, counted, left as java wrote it
-    assert(pm.contains("def get[T <: java.lang.Object](c: java.lang.Class[T]): T"), pm)
+    assert(pm.contains("def get[T](c: java.lang.Class[T]): T"), pm)
     assert(
       phase.policyReport.findings.exists(_.detail.contains("passes a `Class` VALUE")),
       phase.policyReport.findings.mkString("\n")
@@ -50,7 +50,7 @@ class ClassTagParamsTransformSpec extends munit.FunSuite:
     assert(clue(user).contains("pm.add[com.demo.Foo](() => new com.demo.Foo())"))
     assert(user.contains("pm.get(k)"))
     // the only value clause went: the call is the type application alone, no `()`
-    assert(pm.contains("def obtain[T <: java.lang.Object](using scala.reflect.ClassTag[T]): T"), pm)
+    assert(pm.contains("def obtain[T](using scala.reflect.ClassTag[T]): T"), pm)
     assert(user.contains("pm.obtain[com.demo.Foo]") && !user.contains("pm.obtain[com.demo.Foo]()"), user)
   }
 

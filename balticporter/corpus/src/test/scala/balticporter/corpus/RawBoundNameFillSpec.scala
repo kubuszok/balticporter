@@ -63,7 +63,7 @@ class RawBoundNameFillSpec extends PortSuite:
         |}
         |""".stripMargin
     )
-    assertEmits(p, "class Tree[N <: demo3.Node[N, V, ?], V <: java.lang.Object]")
+    assertEmits(p, "class Tree[N <: demo3.Node[N, V, ?], V]")
   }
 
   test("the F-BOUND idiom itself: a raw bound at the DECLARING type is the identity substitution") {
@@ -74,5 +74,5 @@ class RawBoundNameFillSpec extends PortSuite:
         |}
         |""".stripMargin
     )
-    assertEmits(p, "class Item[N <: Item[N, V], V <: java.lang.Object]")
+    assertEmits(p, "class Item[N <: Item[N, V], V]")
   }

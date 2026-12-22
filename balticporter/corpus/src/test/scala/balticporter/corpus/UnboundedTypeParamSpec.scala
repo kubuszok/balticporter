@@ -1,0 +1,131 @@
+package balticporter.corpus
+
+import balticporter.emit.TirEmitter
+import balticporter.frontend.spoon.SpoonTir
+import balticporter.tir.Pipeline
+
+import java.nio.file.{ Files, Path }
+
+/** A java type parameter left at its implicit `extends Object` bound is emitted unbounded, so a scala caller may instantiate it at a value type (`Box[Int]`). Every body that relied on the reference
+  * bound — `null` at a `T` slot, a `T` at an `Object` slot, identity, a monitor, a generic array — is compiled under `-Werror` together with such a caller and run.
+  */
+class UnboundedTypeParamSpec extends munit.FunSuite:
+
+  private val src =
+    """package demo;
+      |import java.util.*;
+      |public class Box<T> {
+      |  private T value;
+      |  private T other = null;
+      |  private T[] items;
+      |  public Box() { items = (T[]) new Object[4]; }
+      |  public void set(T v) { value = v; items[0] = v; }
+      |  public T get() { return value; }
+      |  public T cleared() { T old = value; value = null; other = old; return old; }
+      |  public boolean same(T v) { return value == v; }
+      |  public boolean differs(T v) { return v != value; }
+      |  public Object asObject() { return value; }
+      |  public String show() { Object o = value; return String.valueOf(o); }
+      |  public String viaObject() { return String.valueOf(value); }
+      |  public List<T> asList() { List<T> l = new ArrayList<>(); l.add(value); return l; }
+      |  public T firstItem() { return items[0]; }
+      |  public void lockOn(T t) { synchronized (t) { value = t; } }
+      |  public boolean in(Collection<? super T> c) { return c.contains(value); }
+      |  public static <E> E pick(E a, E b) { return a != null ? a : b; }
+      |  public static <E> Box<E> of(E e) { Box<E> b = new Box<>(); b.set(e); return b; }
+      |  public static <E> E none() { return null; }
+      |}
+      |class Bag<E> extends AbstractList<E> {
+      |  private Object[] data = new Object[4];
+      |  private int n;
+      |  public E get(int i) { return (E) data[i]; }
+      |  public int size() { return n; }
+      |  public void put(E e) { data[n++] = e; }
+      |  public <T> T[] toArray(T[] a) { for (int i = 0; i < n && i < a.length; i++) a[i] = (T) data[i]; return a; }
+      |  public Object[] snapshot() { Object[] r = new Object[n]; for (int i = 0; i < n; i++) r[i] = get(i); return r; }
+      |  public void wake(E e) { synchronized (e) { e.notifyAll(); } }
+      |}
+      |""".stripMargin
+
+  /** a scala caller at a VALUE type — what the reference ports write and a `T <: Object` bound refuses */
+  private val user =
+    """package demo
+      |object UseBox {
+      |  def run(): String = {
+      |    val b = new Box[Int]()
+      |    b.set(7)
+      |    val s = Box.of[Int](3)
+      |    val l = Box.of[Long](5L)
+      |    val parts = List[Any](b.get() + 1, b.same(7), b.differs(7), s.get(), Box.pick[Int](1, 2), b.firstItem(), b.asList().get(0), b.show(), l.get() * 2L)
+      |    val old = b.cleared()
+      |    val unboxed: Int = b.get()
+      |    parts.mkString(",") + ";" + old + "," + b.asObject() + "," + unboxed
+      |  }
+      |  def refs(): String = {
+      |    val b = Box.of[String]("x")
+      |    b.lockOn("y")
+      |    val none: String = Box.none[String]()
+      |    val bag = new Bag[Int]()
+      |    bag.put(4); bag.put(5)
+      |    bag.wake(Integer.valueOf(9).asInstanceOf[Int])
+      |    val snap = bag.snapshot().mkString("/")
+      |    b.get() + "," + b.same("y") + "," + b.viaObject() + "," + none + "," + Box.pick[String](null, "z") + "," + snap
+      |  }
+      |}
+      |""".stripMargin
+
+  private lazy val emitted: List[String] =
+    val p  = Pipeline.run(SpoonTir.fromSource(src), Nil)
+    val em = new TirEmitter(p)
+    p.units.map(em.emitUnit)
+
+  private lazy val compiled: Path =
+    val dir   = Files.createTempDirectory("unbounded-tp-src")
+    val files = (user :: emitted).zipWithIndex.map { (text, n) =>
+      val f = dir.resolve(s"U$n.scala"); Files.writeString(f, text); f.toString
+    }
+    val out    = Files.createTempDirectory("unbounded-tp-out")
+    val stdlib = List(classOf[scala.Option[?]], classOf[scala.deriving.Mirror]).map(c => Path.of(c.getProtectionDomain.getCodeSource.getLocation.toURI).toString).distinct
+    val args   = "-Werror" :: "-classpath" :: stdlib.mkString(java.io.File.pathSeparator) :: "-d" :: out.toString :: files
+    val rep    = dotty.tools.dotc.Main.process(args.toArray)
+    assert(
+      !rep.hasErrors,
+      s"the emission does not compile:\n${rep.allErrors.map(_.msg.message).mkString("\n")}\n${emitted.mkString("\n")}"
+    )
+    out
+
+  private def call(m: String): String =
+    val loader = new java.net.URLClassLoader(Array(compiled.toUri.toURL), getClass.getClassLoader)
+    loader.loadClass("demo.UseBox").getMethod(m).invoke(null).asInstanceOf[String]
+
+  test("java's implicit bound is emitted as no bound, on a class and on a method") {
+    val all = emitted.mkString("\n")
+    assert(clue(all).contains("class Box[T]"))
+    assert(all.contains("def pick[E](a: E, b: E): E"), all)
+    assert(all.contains("class Bag[E] private[demo] () extends java.util.AbstractList[E]"), all)
+  }
+
+  test("an override of a CLASS FILE's generic method keeps the class file's `Object` bound — the one bound left") {
+    val all = emitted.mkString("\n")
+    assert(clue(all).contains("override def toArray[T <: java.lang.Object](a: scala.Array[T]): scala.Array[T]"))
+    assertEquals(all.linesIterator.count(_.contains("<: java.lang.Object")), 1, all)
+  }
+
+  test("each body the reference bound carried is cast to `AnyRef`/`Object` where it meets one") {
+    val all = emitted.mkString("\n")
+    assert(clue(all).contains("this.value.asInstanceOf[scala.AnyRef] eq v.asInstanceOf[scala.AnyRef]"))
+    assert(all.contains("t.asInstanceOf[scala.AnyRef].synchronized"), all)
+    assert(all.contains("e.asInstanceOf[scala.AnyRef].notifyAll()"), all)
+    assert(all.contains("r(i) = this.get(i).asInstanceOf[java.lang.Object]"), all)
+    assert(all.contains("this.value = null.asInstanceOf[T]"), all)
+  }
+
+  test("a value-type instantiation runs with java's answers: identity on the box, null read back as the default") {
+    // `same(7)`: java compares the two `Integer`s 7 by identity, both from the cache; `cleared()`
+    // stores null, which `asObject()` answers as java does and a scala `Int` reads as 0
+    assertEquals(call("run"), "8,true,false,3,1,7,7,7,10;7,null,0")
+  }
+
+  test("a reference instantiation keeps every reference answer: null, identity, the monitor") {
+    assertEquals(call("refs"), "y,true,y,null,z,4/5")
+  }

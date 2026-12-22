@@ -334,8 +334,9 @@ Because `derived` lives in the type class's companion, callers need no import; a
 built differently gets its own `given` beside it.
 
 **`type-class-array`** gives an array whose element type is a type parameter a witness value to
-allocate, copy and clear through, closing the gap left by Java's implicit `Object` bound on generic
-arrays.
+allocate, copy and clear through. Java's `<T>` is always emitted unbounded, `[T]`, so a Scala caller
+may write `Box[Int]`; without a witness the array behind it is still java's `Object[]`, holding boxes,
+and with one it is a real `Array[Int]`.
 
 **`discriminated-union`** turns a literal-discriminated union of object types into a sealed trait with
 case classes and rewrites narrowing sites into `match` expressions.

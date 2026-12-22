@@ -127,7 +127,7 @@ class RecordSpec extends PortSuite:
 
   test("a GENERIC record's extractor re-declares the class's own parameters") {
     val p = port("package p;\npublic record Box<T>(T a, int n) { }\n")
-    assertEmits(p, "def unapply[T <: java.lang.Object](`r$rec`: Box[T]): (T, scala.Int)")
+    assertEmits(p, "def unapply[T](`r$rec`: Box[T]): (T, scala.Int)")
     assertEmits(p, "case `that$rec` @ (_: Box[?]) =>")
   }
 

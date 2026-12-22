@@ -787,10 +787,21 @@ private[spoon] trait SpoonTirBodyExprs:
             // ERASED view (Java's own), so the formals stop being per-access captures.
             val recv2 = erasedRecv match
               case Some((et, _, _)) => Tree.Typed(recv, tt(et, t), et, originOf(t))
-              case None             => recv
+              case None             => monitorReceiver(inv, t, recv)
             Tree.Select(recv2, mid, NoType, o)
     val app = ascribeUnconstrainedResult(inv, Tree.Apply(pinTypeArgs(fun, inv, o), args, mid, erasedResult(args, ty(inv)), o), o)
     erasedRecvResult(inv, erasedRecv, app)
+
+  /** `wait`/`notify`/`notifyAll` live on `AnyRef`, so a receiver typed by an unbounded type variable is cast to it — a java variable is always a reference, and the cast never fails. Every other
+    * `Object` member (`equals`, `hashCode`, `toString`, `getClass`) is also a member of `Any`.
+    */
+  private[spoon] def monitorReceiver(inv: CtInvocation[?], target: CtExpression[?], recv: Term): Term =
+    val monitorMember = Set("wait", "notify", "notifyAll")(inv.getExecutable.getSimpleName) &&
+      Option(inv.getExecutable.getDeclaringType).exists(_.getQualifiedName == "java.lang.Object")
+    if monitorMember && castType(target).isInstanceOf[CtTypeParameterReference] then
+      val anyRef = TypeRef(NoPrefix, minter.external("scala.AnyRef", "AnyRef"))
+      Tree.Typed(recv, tt(anyRef, target), anyRef, originOf(target))
+    else recv
 
   /** The downcast an ERASED RECEIVER's result needs — java pays for calling through the erased view ([[erasedReceiverView]]) with an implicit downcast on the result, which this writes down. Gated on
     * the un-erased result being nameable HERE and actually different.
@@ -1361,10 +1372,13 @@ private[spoon] trait SpoonTirBodyExprs:
       // and the emitted term still carries spoon's type, so the rendering cannot be read off
       // it. Ascribe on the java type instead: every `Object` value IS an `AnyRef`, so this is
       // a no-op wherever the widening was not needed.
+      // A TYPE VARIABLE operand is emitted unbounded (`[T]`, `T <: Any`), so it is cast to
+      // `AnyRef` too: java's variable is always a reference, and the cast never fails.
       def asRef(e: CtExpression[?]): Term =
         val t        = expr(e)
         val objTyped = Option(e.getType).exists(_.getQualifiedName == "java.lang.Object")
-        if objTyped || t.tpe == anyT then Tree.Typed(t, tt(anyRef, e), anyRef, originOf(e)) else t
+        val varTyped = castType(e).isInstanceOf[CtTypeParameterReference]
+        if objTyped || varTyped || t.tpe == anyT then Tree.Typed(t, tt(anyRef, e), anyRef, originOf(e)) else t
       val op = if b.getKind == EQ then "eq" else "ne"
       Some(binApply(op, asRef(l), asRef(r), ty(b)))
 

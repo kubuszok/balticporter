@@ -40,7 +40,7 @@ class StaticTypeParamScopeSpec extends PortSuite:
         |""".stripMargin
     )
     assertEmits(p, "override def make(): demo.Store.Entries[?, ?]")
-    assertNotEmits(p, "Entries[K, V]")
+    assertNotEmits(p, "Store.Entries[K, V]")
   }
 
   test("a static METHOD sees its OWN type parameters — the rule removes the class's, not all of them") {
@@ -51,5 +51,5 @@ class StaticTypeParamScopeSpec extends PortSuite:
         |}
         |""".stripMargin
     )
-    assertEmits(p, "def of[E <: java.lang.Object](e: E): Holder[E]")
+    assertEmits(p, "def of[E](e: E): Holder[E]")
   }

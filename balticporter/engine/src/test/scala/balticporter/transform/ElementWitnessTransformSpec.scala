@@ -175,13 +175,13 @@ class ElementWitnessTransformSpec extends munit.FunSuite:
 
   // ---- the bound ------------------------------------------------------------------------------
 
-  test("a dropBound subject loses java's implicit Object bound; one that kept it still has it") {
+  test("java's implicit Object bound is absent whether or not the policy names the type") {
     assert(clue(ported.out).contains("class Bag[T]"))
-    assert(!ported.out.contains("class Bag[T <: java.lang.Object]"))
-    assert(ported.out.contains("class Table[K <: java.lang.Object]"))
+    assert(ported.out.contains("class Table[K]"))
+    assert(!ported.out.contains("<: java.lang.Object"))
   }
 
-  test("a method parameter fed to a subject keeps its bound where it also reaches a class that kept java's `Object` bound") {
+  test("a method parameter fed to a subject and to a class the policy does not name is unbounded like both") {
     val src =
       """package com.demo;
         |class Bag<T> {
@@ -201,15 +201,14 @@ class ElementWitnessTransformSpec extends munit.FunSuite:
         |""".stripMargin
     val p   = phase(subjects = Map("com.demo.Bag" -> List(0), "com.demo.Table" -> List(0)), unbound = Set("com.demo.Bag"))
     val out = new TirEmitter(Pipeline.run(SpoonTir.fromSource(src, "Util.java"), List(p))).emit
-    assert(clue(out).contains("def copy[T <: java.lang.Object](src: com.demo.Table[T], dst: com.demo.Bag[T])"))
-    assert(out.contains("def local[T <: java.lang.Object]("))
+    assert(clue(out).contains("def copy[T](src: com.demo.Table[T], dst: com.demo.Bag[T])"))
+    assert(out.contains("def local[T]("))
     assert(out.contains("def fill[T](dst: com.demo.Bag[T])"))
   }
 
-  test("the drop is recorded as a decision naming the element parameter") {
+  test("no bound-drop decision is recorded where the frontend left no bound to drop") {
     val d = ported.log.all.filter(_.subjectFqn == "com.demo.Bag").filter(_.kind == balticporter.tir.Decision.Kind.RetypedSignature)
-    assert(clue(d).nonEmpty)
-    assert(d.exists(_.detail.get("elements").contains("T")))
+    assert(!clue(d).exists(_.detail.contains("elements")))
   }
 
   // ---- the rewrites ---------------------------------------------------------------------------
@@ -365,7 +364,7 @@ class ElementWitnessTransformSpec extends munit.FunSuite:
       |""".stripMargin
 
   test(
-    "a bound drop alone is no no-op: it fingerprints and moves the named type and the methods handing it a parameter; a class applying it keeps its own"
+    "a bound drop alone is no no-op: it fingerprints, and every type parameter java left at its implicit bound is unbounded"
   ) {
     val t = new ElementWitnessTransform(dropBound = Set("com.demo.Task"))
     assert(!t.isNoOp)
@@ -373,12 +372,12 @@ class ElementWitnessTransformSpec extends munit.FunSuite:
     val (after, log) = Pipeline.runTraced(SpoonTir.fromSource(unboundJava, "Task.java"), List(t))
     val out          = new TirEmitter(after, notes = log).emit
     assert(clue(out).contains("class Task[E]"), out)
-    assert(out.contains("class Leaf[E <: java.lang.Object]"), out)
-    assert(out.contains("class Holder[N <: java.lang.Object]"), out)
+    assert(out.contains("class Leaf[E]"), out)
+    assert(out.contains("class Holder[N]"), out)
     assert(out.contains("def copy[T](t: com.demo.Task[T])"), out)
-    assert(out.contains("def id[T <: java.lang.Object]("), out)
-    assert(out.contains("Kept[K <: java.lang.Object]"), out)
-    assert(log.all.exists(d => d.subjectFqn == "com.demo.Task" && d.kind == balticporter.tir.Decision.Kind.RetypedSignature))
+    assert(out.contains("def id[T]("), out)
+    assert(out.contains("Kept[K]"), out)
+    assert(!log.all.exists(d => d.subjectFqn == "com.demo.Task" && d.detail.contains("elements")))
   }
 
   test("`this` handed to a wildcard formal the drop filled takes java's unchecked conversion, counted") {

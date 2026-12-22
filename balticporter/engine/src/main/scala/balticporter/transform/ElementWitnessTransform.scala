@@ -3,8 +3,8 @@ package balticporter.transform
 import balticporter.core.{ MergeablePolicy, PolicyFinding, PolicyIssue, PolicyReport, PolicySource, SurfacePolicy }
 import balticporter.tir.*
 
-/** An array whose element type is an owner's TYPE PARAMETER is allocated, copied and cleared through a WITNESS type class (`lowlevel.MkArray`-shaped) instead of `new Object[]`/`java.util.Arrays`, and
-  * the parameter's `<: java.lang.Object` bound is dropped so a primitive or opaque element is admissible. The mechanism is universal; witness, member names and subjects are policy; empty
+/** An array whose element type is an owner's TYPE PARAMETER is allocated, copied and cleared through a WITNESS type class (`lowlevel.MkArray`-shaped) instead of `new Object[]`/`java.util.Arrays`, so
+  * a primitive or opaque element (which java's implicit bound, emitted as none, admits) is stored unboxed. The mechanism is universal; witness, member names and subjects are policy; empty
   * `subjectTypes` is the no-op.
   */
 final class ElementWitnessTransform(
@@ -15,8 +15,9 @@ final class ElementWitnessTransform(
   /** upstream class FQN -> the 0-based TYPE-PARAMETER INDEXES whose arrays move onto the witness. Empty map is the no-op: no clause, no rewrite, no bound moved, no `policy=` segment.
     */
   val subjectTypes: Map[String, List[Int]] = Map.empty,
-  /** the declarations that LOSE java's implicit `<: java.lang.Object` bound — a SUBJECT at its element positions, any other named type at all of them, and every method they declare. Apart from the
-    * subject set on purpose: a table that reads `null` as SLOT EMPTY keeps the bound (`ElementWitnessCheck.Issue.OccupancySentinel`). A bound java WROTE is never dropped.
+  /** the declarations whose parameters at java's implicit bound this phase treats as admitting ANY argument — a SUBJECT at its element positions, any other named type at all of them, and every method
+    * they declare: a raw use is filled with `Object`, a vararg copy goes through the witness. The frontend already emits that bound as none; a bound still `<: java.lang.Object` is dropped. Apart from
+    * the subject set on purpose: a table that reads `null` as SLOT EMPTY is counted (`ElementWitnessCheck.Issue.OccupancySentinel`). A bound java WROTE is never dropped.
     */
   val dropBound: Set[String] = Set.empty,
   /** A library's own DEFAULT ARRAY FACTORY, which the witness subsumes: member key -> the Scala that replaces a call to it, with one hole, `{elem}`. Read at an ARGUMENT position, so the element type
@@ -221,15 +222,17 @@ final class ElementWitnessTransform(
     val ownedClasses: List[Tree.ClassDef] =
       program0.units.flatMap(StandardTraversal.allClassDefs(_))
 
-    /** every type parameter of an owned class whose upper bound is java's IMPLICIT `Object` — the only ones this phase may move (a bound java WROTE is a fact about the library).
+    /** every type parameter of an owned class whose upper bound is java's IMPLICIT `Object` — absent, as the frontend emits it, or still `Object` — the only ones this phase may treat as unbound (a
+      * bound java WROTE is a fact about the library).
       */
     val objectBounded: Set[SymId] =
       ownedClasses
         .flatMap(_.tparams)
         .filter(td =>
           td.rhs.tpe match
-            case TypeRepr.TypeBounds(_, hi) => ElementWitnessTransform.isObjectType(program0, hi)
-            case _                          => false
+            case TypeRepr.TypeBounds(_, TypeRepr.NoType) => true
+            case TypeRepr.TypeBounds(_, hi)              => ElementWitnessTransform.isObjectType(program0, hi)
+            case _                                       => false
         )
         .map(_.symbol)
         .toSet
@@ -251,8 +254,8 @@ final class ElementWitnessTransform(
     val tparamsOfClass: Map[SymId, List[SymId]] =
       ownedClasses.map(cd => cd.symbol -> cd.tparams.map(_.symbol)).toMap
 
-    /** THE TYPE PARAMETERS whose implicit `<: java.lang.Object` bound goes — the `dropBound` entries' own (a SUBJECT's element positions, another entry's all), CLOSED under application: a parameter
-      * handed an already-unbounded argument cannot keep a bound the argument does not satisfy. An obligation this phase's own drop created.
+    /** THE TYPE PARAMETERS this phase treats as admitting any argument — the `dropBound` entries' own (a SUBJECT's element positions, another entry's all), CLOSED under application over the
+      * parameters java left at its implicit bound: a parameter handed such an argument must admit it too.
       */
     val unboundClassTparams: Set[SymId] =
       var dropped = boundUnbound.toList.flatMap { cls =>
@@ -815,7 +818,8 @@ final class ElementWitnessTransform(
       // are NOT inherited into it. Each class answers for its own.
       val here    = mine
       val tparams = cd.tparams.map(td => if unboundClassTparams(td.symbol) then dropUpperBound(td) else td)
-      if cd.tparams.exists(td => unboundClassTparams(td.symbol)) then
+      // recorded only where a bound really moved: the frontend already emits java's implicit bound as none
+      if tparams != cd.tparams then
         record(
           Decision(
             kind = Decision.Kind.RetypedSignature,

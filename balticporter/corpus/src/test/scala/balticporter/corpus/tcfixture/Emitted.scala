@@ -2,15 +2,15 @@ package balticporter.corpus.tcfixture
 
 class KeptPools {
   private final val cache: java.util.HashMap[java.lang.Class[?], java.lang.Object] = new java.util.HashMap[java.lang.Class[?], java.lang.Object]()
-  def create[T <: java.lang.Object](`type`: java.lang.Class[T])(using balticporter.corpus.tcfixture.Factory[T]): T = {
+  def create[T](`type`: java.lang.Class[T])(using balticporter.corpus.tcfixture.Factory[T]): T = {
     {
       return scala.Predef.summon[balticporter.corpus.tcfixture.Factory[T]].create().asInstanceOf[T]
     }
   }
-  def shared[T <: java.lang.Object](`type`: java.lang.Class[T])(using balticporter.corpus.tcfixture.Factory[T]): T = {
+  def shared[T](`type`: java.lang.Class[T])(using balticporter.corpus.tcfixture.Factory[T]): T = {
     var found: java.lang.Object = this.cache.get(`type`)
     if (found == null) {
-      found = this.create(`type`)
+      found = this.create(`type`).asInstanceOf[java.lang.Object]
       this.cache.put(`type`, found)
     } else ()
     return found.asInstanceOf[T]
@@ -19,21 +19,21 @@ class KeptPools {
 
 class Pools {
   private final val cache: java.util.HashMap[java.lang.Class[?], java.lang.Object] = new java.util.HashMap[java.lang.Class[?], java.lang.Object]()
-  def create[T <: java.lang.Object](using balticporter.corpus.tcfixture.Factory[T], scala.reflect.ClassTag[T]): T = {
+  def create[T](using balticporter.corpus.tcfixture.Factory[T], scala.reflect.ClassTag[T]): T = {
     {
       return scala.Predef.summon[balticporter.corpus.tcfixture.Factory[T]].create().asInstanceOf[T]
     }
   }
-  def shared[T <: java.lang.Object](using balticporter.corpus.tcfixture.Factory[T], scala.reflect.ClassTag[T]): T = {
+  def shared[T](using balticporter.corpus.tcfixture.Factory[T], scala.reflect.ClassTag[T]): T = {
     val `type`: java.lang.Class[T] = scala.Predef.summon[scala.reflect.ClassTag[T]].runtimeClass.asInstanceOf[java.lang.Class[T]]
     var found: java.lang.Object = this.cache.get(`type`)
     if (found == null) {
-      found = this.create[T]
+      found = this.create[T].asInstanceOf[java.lang.Object]
       this.cache.put(`type`, found)
     } else ()
     return found.asInstanceOf[T]
   }
-  def fresh[T <: java.lang.Object](`type`: java.lang.Class[T]): T = {
+  def fresh[T](`type`: java.lang.Class[T]): T = {
     return `type`.getDeclaredConstructor().newInstance().asInstanceOf[T]
   }
   def size(): scala.Int = {

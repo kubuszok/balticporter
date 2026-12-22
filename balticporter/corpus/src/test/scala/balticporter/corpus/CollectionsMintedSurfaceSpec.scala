@@ -108,7 +108,7 @@ class CollectionsMintedSurfaceSpec extends PortSuite:
       new CollectionsTransform
     )
     // it DOES get the minted parent — that is `declaredParentKinds`' answer and is correct…
-    assertEmits(p, "trait Widened[V <: java.lang.Object] extends scala.collection.mutable.Map[java.lang.String, V]")
+    assertEmits(p, "trait Widened[V] extends scala.collection.mutable.Map[java.lang.String, V]")
     // …and it gets no bridge at all. A bridge here would delegate to members the type does not have.
     assertNotEmits(p, "override def get")
     assertNotEmits(p, "override def addOne")

@@ -68,7 +68,7 @@ class TypeClassParamsTransformSpec extends munit.FunSuite:
   ) {
     val (out, phase) = port(Rule(all, "x.Factory", instantiators = Set("com.demo.Refl#make"), classValue = ClassValue.Tag, handles = handles))
     val pm           = section(out, "class PM", "class User")
-    assert(clue(pm).contains("def create[T <: java.lang.Object](using x.Factory[T], scala.reflect.ClassTag[T]): T"))
+    assert(clue(pm).contains("def create[T](using x.Factory[T], scala.reflect.ClassTag[T]): T"))
     // the JDK's own construction; the `try` whose handlers are all declared is its body
     assert(pm.contains("return scala.Predef.summon[x.Factory[T]].create().asInstanceOf[T]"), pm)
     assert(!section(pm, "def create", "def obtain").contains("catch"), pm)
@@ -93,9 +93,9 @@ class TypeClassParamsTransformSpec extends munit.FunSuite:
     val (out, phase) = port(Rule(all, "x.Factory", instantiators = Set("com.demo.Refl#make"), classValue = ClassValue.Tag, handles = handles))
     val pm           = section(out, "class PM", "class User")
     val found        = phase.policyReport.findings.map(f => s"${f.key}: ${f.detail}")
-    assert(pm.contains("def viaCtor[T <: java.lang.Object](c: java.lang.Class[T]): T"), pm)
+    assert(pm.contains("def viaCtor[T](c: java.lang.Class[T]): T"), pm)
     assert(found.exists(f => f.startsWith("com.demo.PM#viaCtor") && f.contains("passes a `Class` VALUE")), found.mkString("\n"))
-    assert(pm.contains("def withArg[T <: java.lang.Object](c: java.lang.Class[T]): T"), pm)
+    assert(pm.contains("def withArg[T](c: java.lang.Class[T]): T"), pm)
     assert(found.exists(f => f.startsWith("com.demo.PM#withArg") && f.contains("reflectively")), found.mkString("\n"))
     // `catch (Exception e)` is not a declared failure of the construction: converted, the try kept, counted
     assert(section(pm, "def guarded", "}").contains("summon[x.Factory[T]].create()"), pm)
@@ -118,10 +118,10 @@ class TypeClassParamsTransformSpec extends munit.FunSuite:
       )
     )
     val pm = section(out, "class PM", "class User")
-    assert(clue(pm).contains("def create[T <: java.lang.Object](c: java.lang.Class[T])(using x.Factory[T]): T"))
-    assert(pm.contains("def obtain[T <: java.lang.Object](c: java.lang.Class[T])(using x.Factory[T]): T"), pm)
+    assert(clue(pm).contains("def create[T](c: java.lang.Class[T])(using x.Factory[T]): T"))
+    assert(pm.contains("def obtain[T](c: java.lang.Class[T])(using x.Factory[T]): T"), pm)
     assert(pm.contains("cached = this.create(c)"), pm)
-    assert(pm.contains("def viaCtor[T <: java.lang.Object](c: java.lang.Class[T])(using x.Factory[T]): T"), pm)
+    assert(pm.contains("def viaCtor[T](c: java.lang.Class[T])(using x.Factory[T]): T"), pm)
     assert(!pm.contains("ClassTag"), pm)
     val user = section(out, "class User", "")
     assert(clue(user).contains("pm.create(classOf[com.demo.Foo])") && user.contains("pm.viaCtor(k)"))
@@ -133,8 +133,8 @@ class TypeClassParamsTransformSpec extends munit.FunSuite:
   ) {
     val (out, phase) = port(Rule(Set("com.demo.PM#create", "com.demo.PM#obtain"), "x.Factory", handles = handles))
     val pm           = section(out, "class PM", "class User")
-    assert(pm.contains("def obtain[T <: java.lang.Object](c: java.lang.Class[T]): T"), pm)
-    assert(pm.contains("def create[T <: java.lang.Object](c: java.lang.Class[T]): T"), pm)
+    assert(pm.contains("def obtain[T](c: java.lang.Class[T]): T"), pm)
+    assert(pm.contains("def create[T](c: java.lang.Class[T]): T"), pm)
     val found = phase.policyReport.findings.map(f => s"${f.key}: ${f.detail}")
     assert(found.exists(f => f.startsWith("com.demo.PM#obtain") && f.contains("declares no `classValue`")), found.mkString("\n"))
     assert(found.exists(f => f.startsWith("com.demo.PM#create") && f.contains("passes a `Class` VALUE")), found.mkString("\n"))
@@ -150,7 +150,7 @@ class TypeClassParamsTransformSpec extends munit.FunSuite:
       )
     )
     val pm = section(out, "class PM", "class User")
-    assert(clue(pm).contains("def obtain[T <: java.lang.Object](using x.Factory[T]): T"))
+    assert(clue(pm).contains("def obtain[T](using x.Factory[T]): T"))
     assert(pm.contains("val c: java.lang.Class[T] = scala.Predef.summon[x.Factory[T]].runtimeClass"), pm)
   }
 

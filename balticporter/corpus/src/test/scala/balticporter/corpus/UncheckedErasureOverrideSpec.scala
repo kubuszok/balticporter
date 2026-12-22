@@ -94,9 +94,9 @@ class UncheckedErasureOverrideSpec extends PortSuite:
         |}
         |""".stripMargin
     )
-    // java's `<T>` IS `<T extends Object>`, which is a bound with no variable in
-    // it — the clause survives, which is the point.
-    assertEmits(p, "def emptyList[T <: java.lang.Object]")
+    // java's `<T>` IS `<T extends Object>`, a bound with no variable in it, emitted as
+    // no bound — the clause survives, which is the point.
+    assertEmits(p, "def emptyList[T]")
   }
 
   test("NEGATIVE: a variable the RESULT does not mention is not erased — nothing would change") {

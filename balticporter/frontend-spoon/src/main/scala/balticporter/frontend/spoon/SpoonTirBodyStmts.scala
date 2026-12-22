@@ -228,7 +228,15 @@ private[spoon] trait SpoonTirBodyStmts:
       // bytecode (`.synchronized`), and choosing it is the whole content of this row. Always
       // fires: every `synchronized` block needs the mapping.
       Obligations.consult(JS.S(22), originOf(y))(Some(()))
-      Tree.Synchronized(expr(y.getExpression), blockTerm(y.getBlock), unitT, originOf(y))
+      // `synchronized` lives on `AnyRef`: a monitor typed by an unbounded type variable is cast to
+      // it, which never fails, since java's variable is always a reference
+      val lock    = y.getExpression
+      val monitor =
+        if castType(lock).isInstanceOf[CtTypeParameterReference] || unboundedRead(lock) then
+          val anyRef = TypeRef(NoPrefix, minter.external("scala.AnyRef", "AnyRef"))
+          Tree.Typed(expr(lock), tt(anyRef, lock), anyRef, originOf(lock))
+        else expr(lock)
+      Tree.Synchronized(monitor, blockTerm(y.getBlock), unitT, originOf(y))
     case u: CtUnaryOperator[?] =>
       import UnaryOperatorKind.*
       val one = Tree.Literal(Constant.IntC(1), ty(u), originOf(u))
@@ -665,7 +673,7 @@ private[spoon] trait SpoonTirBodyStmts:
     // where the target type is really `java.lang.Object`, not an erased formal — call args are
     // handled by `typeParamToObject` off the DECLARED formal, so this stays off that path):
     // Java erases `T` to `Object`; Scala's unbounded `T <: Any` does not conform. Cast it.
-    val tpObj = tpToObject && et != null && et.isInstanceOf[CtTypeParameterReference] &&
+    val tpObj = tpToObject && et != null && (et.isInstanceOf[CtTypeParameterReference] || unboundedRead(e)) &&
       target.getQualifiedName == "java.lang.Object"
     // box to the primitive's WRAPPER, not the (often Object-erased) formal — satisfies both an
     // erased `Object` slot and a real `Integer`/`Number` one. Hoisted ABOVE `cast` so
@@ -1030,6 +1038,34 @@ private[spoon] trait SpoonTirBodyStmts:
         else Tree.Typed(t, tt(want, e), want, originOf(e))
       case _ => t
 
+  /** Does scala type this CALL's value as an UNBOUNDED type variable or a wildcard capture where java typed it `Object`? Two shapes: the declared result is the METHOD's own variable (java infers it,
+    * often at `Object`; scala infers the variable, which no longer conforms to `Object`), or a variable of a receiver that is raw or wildcard-filled (java's raw `Iterator.next()` is `Object`; scala's
+    * `JavaIterator[?]` answers the capture). Either at an `Object` slot is cast.
+    */
+  private[spoon] def unboundedRead(e: CtExpression[?]): Boolean =
+    def isVar(t: CtTypeReference[?]): Boolean = t.isInstanceOf[CtTypeParameterReference] && !t.isInstanceOf[CtWildcardReference]
+    // the receiver fills the declaring type's variable with a wildcard or an unbounded variable, or is
+    // that type RAW. Spoon may type such a call `Object` even where the receiver names the variable.
+    def captured(target: CtExpression[?], owner: CtType[?], v: CtTypeReference[?]): Boolean =
+      val rt = Option(target).map(_.getType).orNull
+      rt != null && !rt.isPrimitive && owner != null && (actualFor(rt, owner.getQualifiedName, v.getSimpleName, 8) match
+        case Some(_: CtWildcardReference)       => true
+        case Some(tv: CtTypeParameterReference) =>
+          typeParamDeclOf(tv).forall(d => Option(d.getSuperclass).forall(_.getQualifiedName == "java.lang.Object"))
+        case Some(_) => false
+        case None    => isRawGenericUse(rt))
+    e match
+      case inv: CtInvocation[?] =>
+        Option(inv.getExecutable).flatMap(x => Option(x.getExecutableDeclaration)).exists {
+          case m: CtMethod[?] =>
+            Option(m.getType).filter(isVar).exists { r =>
+              m.getFormalCtTypeParameters.asScala.exists(_.getSimpleName == r.getSimpleName) || captured(inv.getTarget, m.getDeclaringType, r)
+            }
+          case _ => false
+        }
+      // a FIELD read through such a receiver already reads through `C[Object]` (the field arm's own cast)
+      case _ => false
+
   /** A type-parameter-typed value flowing into a slot whose real formal is concretely `java.lang.Object` (`Json.writeValue(String, Object, …)`): Java erases `T` to `Object`, but Scala's unbounded
     * `T <: Any` does NOT conform to `Object`. Cast (`resource.asInstanceOf[Object]`). Gated on the DECLARED formal being Object — NOT a type parameter erased to Object — so we never break our own
     * `foo(x: T)` methods (whose real Scala signature keeps the invariant `T`).
@@ -1040,11 +1076,11 @@ private[spoon] trait SpoonTirBodyStmts:
     // `for (Iterator iter = it.iterator(); …) append(iter.next())` reads a RAW `Iterator`, which
     // Java types as `Object`; we render the raw receiver `JavaIterator[?]`, so Scala's result is
     // the wildcard — weaker than `Object`, and rejected by an `Object` slot.
-    val wildcardRead = e match
+    val wildcardRead = unboundedRead(e) || (e match
       case inv: CtInvocation[?] =>
         val rt = Option(inv.getTarget).map(_.getType).orNull
         rt != null && !rt.isPrimitive && isGenericUse(rt) && hasWildcard(tpe(rt))
-      case _ => false
+      case _ => false)
     // the THIRD value scala types wider than `Object` is one THIS FRONTEND made:
     // `execDef.anyForEquals` retypes `equals(Object)`'s parameter to `scala.Any`, so forwarding
     // it hands `Any` to an `Object` slot. Read off THIS FRONTEND's own record, not the java — the

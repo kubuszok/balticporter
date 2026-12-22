@@ -1891,7 +1891,7 @@ object Differences:
         "An unconstrained method type parameter is inferred at its bound by Java but at the bottom type by Scala, so Java's resolved bound is pinned as an explicit argument."
       ),
       Universal,
-      "SpoonTir.pinUnconstrainedTypeArgs, whose reach is bounded by a still-open case: java's implicit `T extends Object` bound admits every reference type, but an emitted `T <: java.lang.Object` does not in Scala",
+      "SpoonTir.pinUnconstrainedTypeArgs, which pins a WRITTEN bound only: a variable java left at its implicit `Object` bound is emitted unbounded (JS-G50), and its call's value is cast where an `Object` slot receives it (SpoonTir.unboundedRead)",
       Lowered("CtInvocation", Dispatch.Expression)
     ),
     Difference(
@@ -2136,6 +2136,27 @@ object Differences:
         "bound at the DECLARATION, which is the only instantiation a partially nameable F-bounded class " +
         "could not refute (filling one sibling formal breaks another)",
       LoweredType("CtTypeParameterReference")
+    ),
+    // A java type variable is always a REFERENCE type, so `<T>` and `<T extends Object>` mean "any
+    // reference". scala's `T <: Object` refuses a value type a scala caller passes; `[T]` admits it,
+    // and the bodies that relied on the reference bound are cast to `AnyRef` where they meet one.
+    Difference(
+      gId(50),
+      "java's implicit `extends Object` bound is NO bound: scala's `T <: Object` refuses a value type",
+      "JLS 4.4, 4.10.2",
+      "UNCITED — a scala type parameter with no bound admits `Int`; one bounded by `Object` does not",
+      Loud,
+      Handled,
+      measured(
+        "Bounding a type parameter by Object rejects a Scala caller's value-type argument; leaving it unbounded admits it, and identity, a monitor and an Object slot then need an explicit AnyRef cast."
+      ),
+      Universal,
+      "SpoonTir.boundsOf emitting no bound; the `AnyRef` casts at reference identity (SpoonTir.referenceIdentity), " +
+        "a `synchronized` monitor (the CtSynchronized arm) and an `Object` slot (SpoonTir.coerce / typeParamToObject " +
+        "through SpoonTir.unboundedRead); `null` at a variable's slot was already `null.asInstanceOf[T]`",
+      NoObligation(
+        "satisfied by construction at every type-parameter declaration; each value-level cast it owes is decided by the construct that meets the variable"
+      )
     )
   )
 
