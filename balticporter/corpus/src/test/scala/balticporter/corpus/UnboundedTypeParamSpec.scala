@@ -45,6 +45,49 @@ class UnboundedTypeParamSpec extends munit.FunSuite:
       |  public Object[] snapshot() { Object[] r = new Object[n]; for (int i = 0; i < n; i++) r[i] = get(i); return r; }
       |  public void wake(E e) { synchronized (e) { e.notifyAll(); } }
       |}
+      |class Base {
+      |  protected final HashMap<Key<?>, Object> map = new HashMap<>();
+      |}
+      |class Key<T> {
+      |  T dflt;
+      |  Key(T d) { dflt = d; }
+      |  T get(Base b) { return dflt; }
+      |}
+      |class Store extends Base {
+      |  public <T> void set(Key<T> k, T v) { map.put(k, v); }
+      |  public void copy(Key<?> k) { map.put(k, k.get(this)); }
+      |  public int size() { return map.size(); }
+      |}
+      |class Ring<E> implements Iterable<E> {
+      |  final List<E> xs = new ArrayList<>();
+      |  public Iterator<E> iterator() { return xs.iterator(); }
+      |  public int nulls() { int c = 0; for (Object o : this) if (o == null) c++; return c; }
+      |}
+      |class Data<T> {
+      |  public T value;
+      |  public static interface Configurable<T> {
+      |    public void save(Data<T> d);
+      |  }
+      |}
+      |class Part implements Data.Configurable {
+      |  public void save(Data d) { d.value = "part"; }
+      |}
+      |class Whole implements Data.Configurable {
+      |  Part part = new Part();
+      |  public void save(Data d) { part.save(d); }
+      |}
+      |class Slots<N> {
+      |  final HashMap<String, Object> data = new HashMap<>();
+      |  static class Host<KK, VV> { Object last; void add(KK k, Object o) { last = o; } }
+      |  public <T> T set(String key, T v) { data.put(key, v); return v; }
+      |  public <K, V> Object pair(Map.Entry<K, V> e, Host<K, V> h) { h.add(e.getKey(), e.getValue()); return h.last; }
+      |  public <R> R first(N n, java.util.function.BiFunction<N, N, R> f) {
+      |    Object[] value = { null };
+      |    Runnable r = () -> value[0] = f.apply(n, n);
+      |    r.run();
+      |    return (R) value[0];
+      |  }
+      |}
       |""".stripMargin
 
   /** a scala caller at a VALUE type — what the reference ports write and a `T <: Object` bound refuses */
@@ -69,7 +112,14 @@ class UnboundedTypeParamSpec extends munit.FunSuite:
       |    bag.put(4); bag.put(5)
       |    bag.wake(Integer.valueOf(9).asInstanceOf[Int])
       |    val snap = bag.snapshot().mkString("/")
-      |    b.get() + "," + b.same("y") + "," + b.viaObject() + "," + none + "," + Box.pick[String](null, "z") + "," + snap
+      |    val d = new Data[AnyRef]()
+      |    new Whole().save(d.asInstanceOf[Data[Object]])
+      |    val slots = new Slots[Int]()
+      |    slots.set[Int]("k", 4)
+      |    val paired = slots.pair[String, Int](java.util.Map.entry("a", 6), new Slots.Host[String, Int]())
+      |    val sum = slots.first[Int](20, (a: Int, b: Int) => a + b)
+      |    val more = d.value.toString + "," + slots.data.get("k") + "," + paired + "," + sum + "," + { val st = new Store(); st.set[Int](new Key[Int](1), 2); st.copy(new Key[Int](3)); st.size() } + "," + { val ring = new Ring[Int](); ring.xs.add(1); ring.nulls() }
+      |    b.get() + "," + b.same("y") + "," + b.viaObject() + "," + none + "," + Box.pick[String](null, "z") + "," + snap + ";" + more
       |  }
       |}
       |""".stripMargin
@@ -111,6 +161,13 @@ class UnboundedTypeParamSpec extends munit.FunSuite:
     assertEquals(all.linesIterator.count(_.contains("<: java.lang.Object")), 1, all)
   }
 
+  test("a RAW implementation of a source generic interface reads `Object`, and its override's formal with it") {
+    val all = emitted.mkString("\n")
+    assert(clue(all).contains("extends demo.Data.Configurable[java.lang.Object]"))
+    assert(all.contains("override def save(d: demo.Data[java.lang.Object]): scala.Unit"), all)
+    assert(!all.contains("d: demo.Data[T]"), all)
+  }
+
   test("each body the reference bound carried is cast to `AnyRef`/`Object` where it meets one") {
     val all = emitted.mkString("\n")
     assert(clue(all).contains("this.value.asInstanceOf[scala.AnyRef] eq v.asInstanceOf[scala.AnyRef]"))
@@ -118,6 +175,9 @@ class UnboundedTypeParamSpec extends munit.FunSuite:
     assert(all.contains("e.asInstanceOf[scala.AnyRef].notifyAll()"), all)
     assert(all.contains("r(i) = this.get(i).asInstanceOf[java.lang.Object]"), all)
     assert(all.contains("this.value = null.asInstanceOf[T]"), all)
+    // a formal the RECEIVER fills with `Object` (`HashMap<Key<?>, Object>.put`'s `V`), read as filled
+    assert(all.contains("map.put(k, v.asInstanceOf[java.lang.Object])"), all)
+    assert(all.contains("map.put(k, k.get(this).asInstanceOf[java.lang.Object])"), all)
   }
 
   test("a value-type instantiation runs with java's answers: identity on the box, null read back as the default") {
@@ -127,5 +187,5 @@ class UnboundedTypeParamSpec extends munit.FunSuite:
   }
 
   test("a reference instantiation keeps every reference answer: null, identity, the monitor") {
-    assertEquals(call("refs"), "y,true,y,null,z,4/5")
+    assertEquals(call("refs"), "y,true,y,null,z,4/5;part,4,6,40,2,0")
   }

@@ -673,7 +673,7 @@ private[spoon] trait SpoonTirBodyStmts:
     // where the target type is really `java.lang.Object`, not an erased formal — call args are
     // handled by `typeParamToObject` off the DECLARED formal, so this stays off that path):
     // Java erases `T` to `Object`; Scala's unbounded `T <: Any` does not conform. Cast it.
-    val tpObj = tpToObject && et != null && (et.isInstanceOf[CtTypeParameterReference] || unboundedRead(e)) &&
+    val tpObj = tpToObject && ((et != null && et.isInstanceOf[CtTypeParameterReference]) || unboundedRead(e)) &&
       target.getQualifiedName == "java.lang.Object"
     // box to the primitive's WRAPPER, not the (often Object-erased) formal — satisfies both an
     // erased `Object` slot and a real `Integer`/`Number` one. Hoisted ABOVE `cast` so
@@ -967,6 +967,16 @@ private[spoon] trait SpoonTirBodyStmts:
     val declFormals: Int => Option[CtTypeReference[?]] =
       val ps = Option(ex.getExecutableDeclaration).map(_.getParameters.asScala.toList.map(_.getType))
       i => ps.flatMap(l => if i < l.size then Option(l(i)) else None)
+    // the call's receiver type, for a formal that is the declaring type's variable
+    val recvType  = argEs.headOption.map(_.getParent).collect { case inv: CtInvocation[?] => inv }.flatMap(inv => Option(inv.getTarget)).flatMap(t => Option(t.getType))
+    val declOwner = Option(ex.getExecutableDeclaration).collect { case m: CtMethod[?] => m.getDeclaringType }
+    def receiverFill(tv: CtTypeParameterReference): Option[CtTypeReference[?]] =
+      for
+        rt <- recvType
+        o <- declOwner
+        if o != null && o.getFormalCtTypeParameters.asScala.exists(_.getSimpleName == tv.getSimpleName)
+        a <- receiverActual(rt, o, tv.getSimpleName)
+      yield a
     if formals.size == argEs.size then
       argEs.zipWithIndex.map { (e, i) =>
         val base = expr(e)
@@ -976,7 +986,13 @@ private[spoon] trait SpoonTirBodyStmts:
           recvSubst,
           coerce(formals(i), e, base, arrayCov = external && !ownTypeVarArray(ex, declFormals(i)), tpToObject = false, unchecked = false)
         )
-        val o = typeParamToObject(e, declFormals(i), c)
+        // a formal that is the receiver's variable reads as the receiver fills it: `HashMap<K, Object>.put`'s `V` is `Object`
+        val objFormal = declFormals(i).map {
+          case tv: CtTypeParameterReference if !tv.isInstanceOf[CtWildcardReference] =>
+            recvSubst.get(tv.getSimpleName).orElse(receiverFill(tv)).getOrElse(tv)
+          case f => f
+        }
+        val o = typeParamToObject(e, objFormal, c)
         // Java's unchecked conversion at an argument, off the DECLARATION's formal (the
         // reference's is erased under noClasspath). `rawTarget = false`: a raw FORMAL belongs to
         // the callee's scope, where name-directed fill can resolve differently than here, so
@@ -1038,6 +1054,17 @@ private[spoon] trait SpoonTirBodyStmts:
         else Tree.Typed(t, tt(want, e), want, originOf(e))
       case _ => t
 
+  /** What receiver type `rt` fills `owner`'s variable `name` with: through the `extends` chain ([[actualFor]]), else, where `rt` IS the owner, its own argument at the variable's position (a
+    * class-file nested type's frame is not always one `actualFor` reads). `None` for a raw receiver or an unreadable one.
+    */
+  private[spoon] def receiverActual(rt: CtTypeReference[?], owner: CtType[?], name: String): Option[CtTypeReference[?]] =
+    def direct: Option[CtTypeReference[?]] =
+      val fs = owner.getFormalCtTypeParameters.asScala.toList
+      val i  = fs.indexWhere(_.getSimpleName == name)
+      val as = rt.getActualTypeArguments.asScala.toList
+      Option.when(i >= 0 && as.sizeIs == fs.size && typeDeclarationOf(rt).exists(_.getQualifiedName == owner.getQualifiedName))(as(i))
+    actualFor(rt, owner.getQualifiedName, name, 8).orElse(direct)
+
   /** Does scala type this CALL's value as an UNBOUNDED type variable or a wildcard capture where java typed it `Object`? Two shapes: the declared result is the METHOD's own variable (java infers it,
     * often at `Object`; scala infers the variable, which no longer conforms to `Object`), or a variable of a receiver that is raw or wildcard-filled (java's raw `Iterator.next()` is `Object`; scala's
     * `JavaIterator[?]` answers the capture). Either at an `Object` slot is cast.
@@ -1048,10 +1075,10 @@ private[spoon] trait SpoonTirBodyStmts:
     // that type RAW. Spoon may type such a call `Object` even where the receiver names the variable.
     def captured(target: CtExpression[?], owner: CtType[?], v: CtTypeReference[?]): Boolean =
       val rt = Option(target).map(_.getType).orNull
-      rt != null && !rt.isPrimitive && owner != null && (actualFor(rt, owner.getQualifiedName, v.getSimpleName, 8) match
+      rt != null && !rt.isPrimitive && owner != null && (receiverActual(rt, owner, v.getSimpleName) match
         case Some(_: CtWildcardReference)       => true
         case Some(tv: CtTypeParameterReference) =>
-          typeParamDeclOf(tv).forall(d => Option(d.getSuperclass).forall(_.getQualifiedName == "java.lang.Object"))
+          typeParamDeclOf(tv).forall(d => erasureOfFormal(d, Set.empty, 2) == objectT)
         case Some(_) => false
         case None    => isRawGenericUse(rt))
     e match

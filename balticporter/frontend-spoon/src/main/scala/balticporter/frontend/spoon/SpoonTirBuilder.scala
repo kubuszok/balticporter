@@ -1551,7 +1551,18 @@ final private[spoon] class Builder(
     */
   private[spoon] def overridesClassFileMember(m: CtExecutable[?]): Boolean = m match
     case cm: CtMethod[?] if !cm.isStatic && !cm.getFormalCtTypeParameters.isEmpty =>
-      cm.getTopDefinitions.asScala.exists(t => (t ne cm) && Option(t.getDeclaringType).exists(_.isShadow))
+      // read off the supertypes' class files as well: a parent the resolver could not match by
+      // signature still declares a GENERIC member of this name and arity
+      def generic(x: CtMethod[?]) =
+        x.getSimpleName == cm.getSimpleName && x.getParameters.size == cm.getParameters.size && !x.getFormalCtTypeParameters.isEmpty
+      def declares(r: CtTypeReference[?], fuel: Int): Boolean =
+        r != null && fuel > 0 && typeDeclarationOf(r).exists { d =>
+          (d.isShadow && d.getMethods.asScala.exists(generic)) || supersOf(d).exists(declares(_, fuel - 1))
+        }
+      def supersOf(d: CtType[?]): List[CtTypeReference[?]] =
+        Option(d.getSuperclass).toList ++ d.getSuperInterfaces.asScala.toList
+      cm.getTopDefinitions.asScala.exists(t => (t ne cm) && Option(t.getDeclaringType).exists(_.isShadow)) ||
+      Option(cm.getDeclaringType).exists(d => supersOf(d).exists(declares(_, 12)))
     case _ => false
 
   /** Does this redeclare one of `java.lang.Object`'s members? Matched on the full SIGNATURE, not name and arity: `equals(VertexAttribute)` is an OVERLOAD that overrides nothing, and marking it
@@ -1645,7 +1656,22 @@ final private[spoon] class Builder(
     val sc = t match
       case c: CtClass[?] => Option(c.getSuperclass).filter(_.getQualifiedName != "java.lang.Object")
       case _ => None
-    (sc.toList ++ t.getSuperInterfaces.asScala.toList).map(tr => tt(tpe(tr), t))
+    (sc.toList ++ t.getSuperInterfaces.asScala.toList).map(tr => tt(rawParentFilled(tr, tpe(tr)), t))
+
+  /** A RAW parent's unfilled slot whose formal java left at its implicit bound is `java.lang.Object` — the erasure java's raw parent stands for. Emitted as no bound, the formal no longer supplies one
+    * the emitter could fill the slot with, and an override's parameter would keep the parent's own variable (`ResourceData[T]`, not found).
+    */
+  private[spoon] def rawParentFilled(tr: CtTypeReference[?], t: TypeRepr): TypeRepr = t match
+    case AppliedType(tc, args) if tr.getActualTypeArguments.isEmpty =>
+      val formals = typeDeclarationOf(tr).map(_.getFormalCtTypeParameters.asScala.toList).getOrElse(Nil)
+      if formals.sizeIs != args.size then t
+      else
+        val filled = args.zip(formals).map {
+          case (TypeBounds(NoType, NoType), f) if Option(f.getSuperclass).forall(_.getQualifiedName == "java.lang.Object") => objectT
+          case (a, _)                                                                                                      => a
+        }
+        if filled == args then t else AppliedType(tc, filled)
+    case _ => t
 
   /** `selfClass` is the class a body's `this` denotes when it is NOT the member's owner — the case for an ANONYMOUS class, whose members are owned by a synthetic symbol (so their keys stay distinct)
     * while Java's implicit `this` inside them still reports the ENCLOSING class for every enclosing member it reaches. Defaulting to `owner` keeps every other caller unchanged.

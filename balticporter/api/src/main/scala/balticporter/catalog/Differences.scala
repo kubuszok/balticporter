@@ -2152,8 +2152,11 @@ object Differences:
       ),
       Universal,
       "SpoonTir.boundsOf emitting no bound; the `AnyRef` casts at reference identity (SpoonTir.referenceIdentity), " +
-        "a `synchronized` monitor (the CtSynchronized arm) and an `Object` slot (SpoonTir.coerce / typeParamToObject " +
-        "through SpoonTir.unboundedRead); `null` at a variable's slot was already `null.asInstanceOf[T]`",
+        "a monitor (the CtSynchronized arm, SpoonTir.monitorReceiver) and an `Object` slot (SpoonTir.coerce / typeParamToObject " +
+        "through SpoonTir.unboundedRead, a receiver-filled formal read as filled); a raw parent filled with `Object` " +
+        "(SpoonTir.rawParentFilled, TirEmitter.rawParentAlignment); an `Object` for-each binding (TirEmitter.widenedBinding); " +
+        "a phase-synthesised collection bridge (CollectionsTransform.buildBridge); the bound KEPT on an override of a class " +
+        "file's generic method (SpoonTir.overridesClassFileMember)",
       NoObligation(
         "satisfied by construction at every type-parameter declaration; each value-level cast it owes is decided by the construct that meets the variable"
       )

@@ -746,7 +746,11 @@ private[emit] trait TirEmitterMembers:
     * cast on no evidence.
     */
   private[emit] def widenedBinding(b: Tree.ValDef, it: Term): Option[String] =
-    elementTpe(it.tpe).filter(_ != b.tpt.tpe).map(_ => tpe(b.tpt.tpe))
+    elementTpe(it.tpe) match
+      case Some(el) => Option.when(el != b.tpt.tpe)(tpe(b.tpt.tpe))
+      // an element type this node does not spell (`for (Object o : this)`) may be an unbounded
+      // type variable, which an `Object` binding does not admit uncast; the cast never fails
+      case scala.None => Some(tpe(b.tpt.tpe)).filter(_ == "java.lang.Object")
 
   /** is the enhanced-for BINDING written to inside the loop body? Java's binding is an ordinary local and may be assigned; scala's generator binds a `val`. Scanned with `StandardTraversal`, counting
     * `IncDec` beside `Assign`; over-approximating costs only an unneeded `var`.

@@ -271,10 +271,13 @@ KIND; this is one about a MEMBER — a `Lowered` kind can translate three fabric
   `[T]`: `T <: Object` refuses the value type a scala caller passes (`Graph[Int]`, what the
   reference ports write). The reference bound's bodies are cast where they meet `AnyRef`/`Object`
   (`eq`/`ne`, `synchronized`, `wait`/`notify`, an `Object` slot receiving a method-own-variable or
-  captured call result, which Spoon types `Object`); `null` at a `T` slot was already
-  `null.asInstanceOf[T]`. The one bound kept: an override of a CLASS FILE's generic method
-  (`toArray[T <: Object]`), whose `Array[T]` scala erases differently without it ("a different
-  signature than the overridden declaration"). Catalog `JS-G50`. Kind (a).
+  captured call result, which Spoon types `Object`, or a formal the receiver fills with `Object`
+  (`HashMap<K,Object>.put`); an `Object` for-each binding; a phase-SYNTHESISED call, such as a
+  collection bridge's `get$java(key)`, casts too, since the frontend's coercion never saw it);
+  `null` at a `T` slot was already `null.asInstanceOf[T]`. A RAW parent is filled with `Object`
+  and its override's formals substituted through it (an unfilled one left the parent's `T`, sge 48
+  E006). The one bound kept: an override of a CLASS FILE's generic method (`toArray[T <: Object]`),
+  whose `Array[T]` scala erases differently without it. Catalog `JS-G50`. Kind (a).
 
 - Scala 3 forbids a subclass field, even a `private` one, of the same name as ANY non-private
   parent field, `private[pkg]` from another package included ("cannot override variable"); java

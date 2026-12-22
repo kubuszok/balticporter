@@ -51,10 +51,11 @@ private[emit] trait TirEmitterDecls:
           pcd <- declOf.get(tycon)
         do
           visit(pcd, seen + cd.symbol)
+          // every applied parent substitutes, a wildcard-free one too: a raw parent the frontend
+          // filled with `java.lang.Object` carries no wildcard, and its override's formal must not
+          // keep the parent's own variable
           val subst = pt match
-            case TypeRepr.AppliedType(tc, args)
-                if args.exists { case _: TypeRepr.TypeBounds => true; case _ => false } &&
-                  pcd.tparams.sizeIs == args.size =>
+            case TypeRepr.AppliedType(tc, args) if pcd.tparams.sizeIs == args.size =>
               pcd.tparams.map(_.symbol).zip(deWildcardedArgs(tc, args)).collect { case (s, Some(t)) => s -> t }.toMap
             case _ => Map.empty[SymId, TypeRepr]
           for

@@ -89,8 +89,10 @@ class CollectionsMintedSurfaceSpec extends PortSuite:
 
   test("a SET class owes `contains`/`addOne`/`subtractOne`/`iterator`, and the iterator is a VIEW") {
     val p = port(src, new CollectionsTransform)
-    assertEmits(p, "override def contains(elem: E): scala.Boolean = this.contains$java(elem)")
+    // `E` is unbounded and java's delegates take `Object`: the bridge casts, as java's erasure admits it
+    assertEmits(p, "override def contains(elem: E): scala.Boolean = this.contains$java(elem.asInstanceOf[java.lang.Object])")
     assertEmits(p, "override def subtractOne(elem: E): this.type")
+    assertEmits(p, "this.remove$java(elem.asInstanceOf[java.lang.Object])")
     // java's `iterator()` result is a shim, so the bridge is the shim's own scala VIEW — never a
     // copy, which would detach the traversal from the collection java was iterating.
     assertEmits(p, "override def iterator: scala.collection.Iterator[E] = this.iterator$java().asScala")

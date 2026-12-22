@@ -565,8 +565,28 @@ private[transform] trait CollectionsBoundary:
     val javaInfo = symbols.all.find(_.id == b.java).map(_.info)
     val javaRes  = javaInfo.collect { case TypeRepr.MethodType(_, r, _) => r }.getOrElse(TypeRepr.NoType)
     val javaName = p.symbolOf(b.java).map(_.name).getOrElse("")
+    // the delegate's formals: a bridge parameter at an UNBOUNDED type variable reaching an `Object` formal
+    // (java's `get(Object)`) is cast, as java's own erasure admits it; the cast never fails
+    val javaFormals = javaInfo.collect { case TypeRepr.MethodType(ps, _, _) => ps.map(_._2) }.getOrElse(Nil)
+    def isObj(t: TypeRepr):        Boolean = headSym(t).exists(s => s == objectSym || p.symbolOf(s).exists(_.fullName == "java.lang.Object"))
+    def unboundedVar(t: TypeRepr): Boolean = t match
+      case TypeRepr.TypeRef(_, s) =>
+        p.definitionOf(s).exists {
+          case td: Tree.TypeDef =>
+            td.rhs.tpe match
+              case TypeRepr.TypeBounds(_, hi) => hi == TypeRepr.NoType || isObj(hi)
+              case _                          => false
+          case _ => false
+        }
+      case _ => false
+    def toFormal(a: Term, f: Option[TypeRepr]): Term =
+      if objectSym != SymId.None && f.exists(isObj) && unboundedVar(a.tpe) then
+        val objT = TypeRepr.TypeRef(TypeRepr.NoPrefix, objectSym)
+        Tree.Typed(a, TypeTree(objT, o), objT, o)
+      else a
     def callJ(as: List[Term], res: TypeRepr): Term =
-      Tree.Apply(Tree.Select(self, b.java, TypeRepr.NoType, o), as, b.java, res, o)
+      val cast = if javaFormals.sizeIs == as.size then as.zip(javaFormals).map((a, f) => toFormal(a, Some(f))) else as
+      Tree.Apply(Tree.Select(self, b.java, TypeRepr.NoType, o), cast, b.java, res, o)
     def stat(as: List[Term], res: TypeRepr, tail: Term, t: TypeRepr): Term =
       Tree.Block(List(callJ(as, res)), tail, t, o)
     def unit:                           Term        = Tree.Literal(Constant.UnitC, unitTpe, o)
